@@ -50,6 +50,7 @@ const (
 	mcpAccessTokenPrefix   = "orch_mcp_"
 	mcpRefreshTokenPrefix  = "orch_mcpr_"
 	mcpCodeAlphabet        = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	mcpTouchInterval       = time.Minute
 )
 
 // MCPSession is one MCP request's authorized connection.
@@ -343,6 +344,11 @@ func (g *mcpGateway) sweep(now time.Time) {
 	for hash, token := range g.tokens {
 		if !now.Before(token.expires) {
 			delete(g.tokens, hash)
+		}
+	}
+	for key, touched := range g.lastTouch {
+		if now.Sub(touched) > mcpTouchInterval {
+			delete(g.lastTouch, key)
 		}
 	}
 }
@@ -648,6 +654,19 @@ func (g *mcpGateway) revokeGrant(id string) {
 	}
 }
 
+// dueForTouch reports whether the last-used time of key, a grant or access
+// token, should be written again, at most once a minute, so busy sessions
+// don't write to the database on every request.
+func (g *mcpGateway) dueForTouch(key string, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if now.Sub(g.lastTouch[key]) <= mcpTouchInterval {
+		return false
+	}
+	g.lastTouch[key] = now
+	return true
+}
+
 // authenticate resolves a bearer token to a session: an access token the
 // gateway issued, or an ORCH_TOKEN access token.
 func (g *mcpGateway) authenticate(ctx context.Context, bearer string) (MCPSession, authenticatedPrincipal, bool) {
@@ -665,13 +684,7 @@ func (g *mcpGateway) authenticate(ctx context.Context, bearer string) (MCPSessio
 		if err != nil || !now.Before(grant.ExpiresAt) || grant.RefreshHash == "" {
 			return MCPSession{}, authenticatedPrincipal{}, false
 		}
-		g.mu.Lock()
-		touched := now.Sub(g.lastTouch[grant.ID]) > time.Minute
-		if touched {
-			g.lastTouch[grant.ID] = now
-		}
-		g.mu.Unlock()
-		if touched {
+		if g.dueForTouch("grant:"+grant.ID, now) {
 			_ = g.state.TouchMCPGrant(ctx, grant.ID, now)
 		}
 		principal := authenticatedPrincipal{inProcess: true, application: grant.Application, readOnly: grant.Access == model.MCPAccessRead}
@@ -690,7 +703,9 @@ func (g *mcpGateway) authenticate(ctx context.Context, bearer string) (MCPSessio
 		subtle.ConstantTimeCompare([]byte(token.SecretHash), []byte(security.AccessTokenSecretHash(secret))) != 1 {
 		return MCPSession{}, authenticatedPrincipal{}, false
 	}
-	_ = g.state.TouchAccessToken(ctx, token.ID, now)
+	if g.dueForTouch("token:"+token.ID, now) {
+		_ = g.state.TouchAccessToken(ctx, token.ID, now)
+	}
 	// An access token gets what it gets on the CLI, without the tools that
 	// delete things or run commands.
 	access := model.MCPAccessDeploy

@@ -331,6 +331,24 @@ func TestMCPDomainNeedsAServingGateway(t *testing.T) {
 	}
 }
 
+func TestMCPGatewayTouchesAtMostOnceAMinuteAndForgetsIdleSessions(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	gateway := newMCPGateway(nil, func() time.Time { return now }, nil, nil)
+	if !gateway.dueForTouch("token:a", now) || gateway.dueForTouch("token:a", now.Add(30*time.Second)) {
+		t.Fatal("touched twice within a minute")
+	}
+	if !gateway.dueForTouch("token:a", now.Add(61*time.Second)) || !gateway.dueForTouch("grant:b", now) {
+		t.Fatal("a touch after a minute, or of another key, was skipped")
+	}
+	gateway.mu.Lock()
+	gateway.sweep(now.Add(10 * time.Minute))
+	remaining := len(gateway.lastTouch)
+	gateway.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("lastTouch kept %d idle entries", remaining)
+	}
+}
+
 func TestMCPAuthorizeQueueDropsTheOldestUnapprovedRequest(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	gateway := newMCPGateway(nil, func() time.Time { return now }, nil, nil)
