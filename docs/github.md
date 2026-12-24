@@ -213,6 +213,12 @@ trusted branch. It cannot touch `hello`, other pull requests' previews, or the
 requests from forks, so the workflow skips them. Combine `--previews` with
 `--domain` to keep previews on your own domains.
 
+A pull request runs its own version of the workflow, so the controller checks
+the preview itself rather than trusting `--preview`: every domain of
+`hello-pr-12` must start with `pr-12.`, and it may not take the public
+listener, publish public, node or UDP ports, run more than one replica,
+autoscale, schedule backups or send notifications.
+
 Previews never see production secrets. Set the secrets they need once on
 `hello-preview`; each deploy copies them into the preview, and databases in
 the manifest get fresh passwords per preview as usual:

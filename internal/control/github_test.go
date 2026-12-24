@@ -342,6 +342,40 @@ func TestGitHubPreviewTrustAdmitsOnlyThePullRequestsOwnPreview(t *testing.T) {
 			SecretEnv: map[string]string{"API_KEY": "api-key"},
 		},
 	})
+	// A pull request controls its workflow, so it can skip the CLI's preview
+	// step; the controller refuses what the step would have removed.
+	for name, change := range map[string]func(*config.Manifest){
+		"production domain": func(m *config.Manifest) {
+			web := m.Services["web"]
+			web.HTTP = &config.HTTP{Port: 8080, Domains: []string{"hello.example.com"}, Paths: []string{"/checkout"}, HealthPath: "/", HTTPS: true}
+			m.Services["web"] = web
+		},
+		"public listener": func(m *config.Manifest) {
+			web := m.Services["web"]
+			web.HTTP = &config.HTTP{Port: 8080, Public: true, HealthPath: "/"}
+			m.Services["web"] = web
+		},
+		"replicas": func(m *config.Manifest) {
+			web := m.Services["web"]
+			web.Replicas = 50
+			m.Services["web"] = web
+		},
+	} {
+		raw := newTestManifest("hello", map[string]config.Service{
+			"web": {Image: "example/web@sha256:1111111111111111111111111111111111111111111111111111111111111111", Replicas: 3,
+				HTTP: &config.HTTP{Port: 8080, Domains: []string{"hello.example.com"}, HealthPath: "/", HTTPS: true}},
+		})
+		if _, err := config.Preview(raw, 7); err != nil {
+			t.Fatal(err)
+		}
+		change(raw)
+		_, err := deployer.ApplyApplication(ctx, connect.NewRequest(&orchv1alpha1.ApplyApplicationRequest{
+			CanonicalManifestJson: mustCanonicalConfig(t, raw), IdempotencyKey: "preview-bypass-" + strings.ReplaceAll(name, " ", "-")}))
+		if connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "preview") {
+			t.Fatalf("preview with %s = %v, want permission denied", name, err)
+		}
+	}
+
 	urls, err := config.Preview(manifest, 7)
 	if err != nil || len(urls) != 1 || urls[0] != "https://pr-7.hello.example.com" {
 		t.Fatalf("Preview() = %v, %v", urls, err)

@@ -611,7 +611,11 @@ A prefix matches itself and everything below it: `/api` serves `/api` and
 start with `/`, use lowercase letters, digits, `.`, `_`, `~` or `-`, have no
 trailing slash, and a service has at most 20. Path routes work across
 applications too, so a frontend and a backend deployed from different
-repositories can share a domain.
+repositories can share a domain. Since a longer path wins, an access token
+or GitHub trust without `--domain` may not add routes on a domain, or a name
+under a wildcard, that another application already routes; deploy the
+second application as an administrator, or give both credentials `--domain`
+for that domain.
 
 Services sharing a domain must agree on `https`. The domain gets one
 certificate. `paths` can't be combined with `public`, and `healthPath` is

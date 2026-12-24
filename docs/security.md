@@ -59,7 +59,9 @@ cluster CA is valid for ten. All of them except the CA renew themselves:
   days before it expires and serves the new one without a restart.
 - `orch` renews an administrator context's certificate the first time it
   connects within 30 days of expiry, and rewrites the context in place.
-  Contexts that are not used for a whole year expire; renew them as below.
+  The controller refuses renewals earlier than 60 days before expiry, so a
+  copied context can't mint fresh certificates at will. Contexts that are not
+  used for a whole year expire; renew them as below.
 
 `orch status` shows the expiry times, `orch cluster doctor` warns 30 days
 before the controller certificate expires, and a cluster notification fires if
@@ -105,8 +107,12 @@ renewal against the restored data directory before starting the controller.
 Every release signs its `SHA256SUMS` with an SSH key whose public half is in
 [`packaging/release/allowed_signers`](https://github.com/TorstenDittmann/orch/blob/main/packaging/release/allowed_signers),
 and carries a GitHub build provenance attestation for each binary. `install.sh`
-and `install.ps1` check the signature with `ssh-keygen` before installing, and
-a controller that downloads the release binary for workers on another
+and `install.ps1` carry a copy of that key and check the signature with
+`ssh-keygen` before installing; a pinned copy of either script, such as the
+GitHub Action's, therefore pins the key as well. They refuse a release without
+a signature unless `ORCH_SKIP_SIGNATURE=1` (for releases from before
+signatures), and only warn when `ssh-keygen` isn't installed. A
+controller that downloads the release binary for workers on another
 architecture refuses one whose signature does not match the key built into it.
 Workers receive their binary from the controller over their authenticated agent
 connection.

@@ -53,3 +53,62 @@ func TestPreviewRenamesPrefixesDomainsAndDropsProductionOnlySettings(t *testing.
 		t.Fatal("preview name over 63 bytes accepted")
 	}
 }
+
+func TestCheckPreviewAcceptsPreviewAndRefusesProductionSettings(t *testing.T) {
+	build := func() *Manifest {
+		return &Manifest{
+			Name: "hello",
+			Services: map[string]Service{
+				"web": {Replicas: 3, HTTP: &HTTP{Port: 8080, HTTPS: true, HealthPath: "/",
+					Domains: []string{"example.com", "www.example.com", "*.apps.example.com"}, Redirects: map[string]string{"www.example.com": "example.com"}}},
+				"db": {Replicas: 1, TCP: &TCP{Port: 5432}},
+			},
+		}
+	}
+	manifest := build()
+	if _, err := Preview(manifest, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPreview(manifest, 3); err != nil {
+		t.Fatalf("CheckPreview(Preview()) = %v", err)
+	}
+	if err := CheckPreview(manifest, 4); err == nil {
+		t.Fatal("preview of another pull request accepted")
+	}
+	public, node := 5432, 30000
+	for name, change := range map[string]func(*Manifest){
+		"production domain": func(m *Manifest) { m.Services["web"].HTTP.Domains = []string{"example.com"} },
+		"lookalike prefix":  func(m *Manifest) { m.Services["web"].HTTP.Domains = []string{"pr-3example.com"} },
+		"redirect target": func(m *Manifest) {
+			m.Services["web"].HTTP.Redirects = map[string]string{"pr-3.www.example.com": "example.com"}
+		},
+		"public listener": func(m *Manifest) { m.Services["web"].HTTP.Public = true },
+		"replicas": func(m *Manifest) {
+			web := m.Services["web"]
+			web.Replicas = 2
+			m.Services["web"] = web
+		},
+		"autoscale": func(m *Manifest) {
+			web := m.Services["web"]
+			web.Autoscale = &Autoscale{Min: 1, Max: 9, CPUPercent: 50}
+			m.Services["web"] = web
+		},
+		"public port": func(m *Manifest) { m.Services["db"].TCP.PublicPort = &public },
+		"node port":   func(m *Manifest) { m.Services["db"].TCP.NodePort = &node },
+		"udp":         func(m *Manifest) { m.Services["dns"] = Service{Replicas: 1, UDP: &UDP{Port: 53, NodePort: 5353}} },
+		"backup": func(m *Manifest) {
+			m.Volumes = map[string]Volume{"data": {Driver: "local", Backup: &VolumeBackup{Schedule: "0 3 * * *", Keep: 1}}}
+		},
+		"notifications": func(m *Manifest) { m.Notifications = []Notification{{}} },
+		"auto update":   func(m *Manifest) { m.Deploy.AutoUpdate = true },
+	} {
+		manifest := build()
+		if _, err := Preview(manifest, 3); err != nil {
+			t.Fatal(err)
+		}
+		change(manifest)
+		if err := CheckPreview(manifest, 3); err == nil {
+			t.Errorf("%s: CheckPreview accepted it", name)
+		}
+	}
+}

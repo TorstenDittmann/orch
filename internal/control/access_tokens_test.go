@@ -175,6 +175,44 @@ func TestAccessTokensGiveLimitedAccessToOneApplication(t *testing.T) {
 	})); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "public listener") {
 		t.Fatalf("scoped deploy of the public listener = %v", err)
 	}
+	// A deployer without domain limits may not add routes on a domain
+	// another application routes: a longer path or an exact host under a
+	// wildcard would take that application's traffic.
+	shop := mustCanonicalConfig(t, newTestManifest("shop", map[string]config.Service{
+		"web": {Image: "example/web@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+			HTTP: &config.HTTP{Port: 8080, Domains: []string{"*.apps.example.net", "shop.example.net"}, HealthPath: "/health", HTTPS: true}},
+	}))
+	if _, err := admin.ApplyApplication(ctx, shop, "admin-shop-key-000001"); err != nil {
+		t.Fatal(err)
+	}
+	for name, http := range map[string]config.HTTP{
+		"a path on its domain":      {Port: 8080, Domains: []string{"shop.example.net"}, Paths: []string{"/login"}, HealthPath: "/health", HTTPS: true},
+		"a name under its wildcard": {Port: 8080, Domains: []string{"hello.apps.example.net"}, HealthPath: "/health", HTTPS: true},
+	} {
+		if _, err := deployer.ApplyApplication(ctx, connect.NewRequest(&orchv1alpha1.ApplyApplicationRequest{
+			CanonicalManifestJson: routed(http), IdempotencyKey: "shared-" + strings.ReplaceAll(name, " ", "-"),
+		})); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "routed by application shop") {
+			t.Fatalf("deployer taking %s = %v", name, err)
+		}
+	}
+	if _, err := deployer.ApplyApplication(ctx, connect.NewRequest(&orchv1alpha1.ApplyApplicationRequest{
+		CanonicalManifestJson: routed(config.HTTP{Port: 8080, Domains: []string{"hello.example.net"}, HealthPath: "/health", HTTPS: true}), IdempotencyKey: "shared-own-domain-0001",
+	})); err != nil {
+		t.Fatalf("deployer routing a free domain = %v", err)
+	}
+	// An administrator may share it, and the deployer keeps its domain.
+	api := mustCanonicalConfig(t, newTestManifest("api", map[string]config.Service{
+		"web": {Image: "example/web@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+			HTTP: &config.HTTP{Port: 8080, Domains: []string{"hello.example.net"}, Paths: []string{"/api"}, HealthPath: "/health", HTTPS: true}},
+	}))
+	if _, err := admin.ApplyApplication(ctx, api, "admin-api-key-0000001"); err != nil {
+		t.Fatalf("administrator sharing a domain = %v", err)
+	}
+	if _, err := deployer.ApplyApplication(ctx, connect.NewRequest(&orchv1alpha1.ApplyApplicationRequest{
+		CanonicalManifestJson: routed(config.HTTP{Port: 8081, Domains: []string{"hello.example.net"}, HealthPath: "/health", HTTPS: true}), IdempotencyKey: "shared-own-domain-0002",
+	})); err != nil {
+		t.Fatalf("deployer keeping its domain after an administrator shared it = %v", err)
+	}
 	if _, err := deployer.CreateAccessToken(ctx, connect.NewRequest(&orchv1alpha1.CreateAccessTokenRequest{Name: "escalate", Application: "other"})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("deployer creating a token = %v", err)
 	}
@@ -264,5 +302,25 @@ func TestAccessTokensGiveLimitedAccessToOneApplication(t *testing.T) {
 	}
 	if _, err := connectWith(deployToken.GetValue()); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("exchange after revoke = %v", err)
+	}
+}
+
+func TestDomainsOverlap(t *testing.T) {
+	for _, test := range []struct {
+		a, b string
+		want bool
+	}{
+		{"example.com", "example.com", true},
+		{"*.example.com", "shop.example.com", true},
+		{"shop.example.com", "*.example.com", true},
+		{"*.example.com", "*.example.com", true},
+		{"*.example.com", "a.b.example.com", false},
+		{"*.example.com", "example.com", false},
+		{"*.example.com", "*.shop.example.com", false},
+		{"shop.example.com", "example.com", false},
+	} {
+		if got := domainsOverlap(test.a, test.b); got != test.want {
+			t.Errorf("domainsOverlap(%q, %q) = %v, want %v", test.a, test.b, got, test.want)
+		}
 	}
 }
