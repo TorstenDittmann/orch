@@ -59,7 +59,9 @@ cluster CA is valid for ten. All of them except the CA renew themselves:
   days before it expires and serves the new one without a restart.
 - `orch` renews an administrator context's certificate the first time it
   connects within 30 days of expiry, and rewrites the context in place.
-  Contexts that are not used for a whole year expire; renew them as below.
+  The controller refuses renewals earlier than 60 days before expiry, so a
+  copied context can't mint fresh certificates at will. Contexts that are not
+  used for a whole year expire; renew them as below.
 
 `orch status` shows the expiry times, `orch cluster doctor` warns 30 days
 before the controller certificate expires, and a cluster notification fires if
