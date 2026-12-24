@@ -2,5 +2,6 @@
 # The release workflow signs SHA256SUMS with the matching private key
 # (repository secret ORCH_RELEASE_SIGNING_KEY); install.sh, install.ps1 and
 # the controller's agent download check that signature. Generate the key once
-# with scripts/release-signing-key.sh.
+# with scripts/release-signing-key.sh. install.sh and install.ps1 carry a copy
+# of these keys, checked by internal/release.
 orch-release namespaces="orch-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPGudEXfUCi4f0a0SwFVJeEUfcXhxb97z8VuY4VHgA12 orch-release 2026-11-10
