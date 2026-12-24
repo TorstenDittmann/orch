@@ -459,6 +459,9 @@ func (s *service) ApplyApplication(ctx context.Context, request *connect.Request
 	if err := s.requireNotMCPDomain(ctx, manifest); err != nil {
 		return nil, err
 	}
+	if err := s.requireUnsharedDomains(ctx, manifest); err != nil {
+		return nil, err
+	}
 	source, err := deploymentSource(request.Msg.GetSource())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)

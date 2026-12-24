@@ -82,3 +82,89 @@ func requireRouteDomains(ctx context.Context, manifest *config.Manifest) error {
 	}
 	return nil
 }
+
+// requireUnsharedDomains keeps a deployer without domain limits off domains
+// that another application already routes, including a path on that domain
+// or a name its wildcard covers: the longest path and the exact host win in
+// ingress, so a new route there would take over the other application's
+// traffic. Domains the application already routes stay allowed, and
+// credentials with domain limits were given their domains by an
+// administrator, so they may share them, as may administrators.
+func (s *service) requireUnsharedDomains(ctx context.Context, manifest *config.Manifest) error {
+	principal, _ := ctx.Value(principalKey{}).(authenticatedPrincipal)
+	if principal.application == "" || len(principal.domains) != 0 {
+		return nil
+	}
+	wanted := manifestRouteDomains(manifest)
+	if len(wanted) == 0 {
+		return nil
+	}
+	applications, err := s.state.Applications(ctx, false)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, errors.New("read applications"))
+	}
+	kept := map[string]bool{}
+	others := map[string]string{}
+	for _, application := range applications {
+		if application.DeletedAt != nil {
+			continue
+		}
+		var deployed config.Manifest
+		if json.Unmarshal(application.CanonicalManifest, &deployed) != nil {
+			continue
+		}
+		for domain := range manifestRouteDomains(&deployed) {
+			if application.Name == manifest.Name {
+				kept[domain] = true
+			} else if _, exists := others[domain]; !exists {
+				others[domain] = application.Name
+			}
+		}
+	}
+	for _, domain := range slices.Sorted(maps.Keys(wanted)) {
+		if kept[domain] {
+			continue
+		}
+		for _, other := range slices.Sorted(maps.Keys(others)) {
+			if domainsOverlap(domain, other) {
+				return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("%s is routed by application %s; only an administrator, or credentials limited to that domain with --domain, may add routes on it", domain, others[other]))
+			}
+		}
+	}
+	return nil
+}
+
+// manifestRouteDomains returns every host a manifest routes, with or
+// without paths, including hosts it redirects.
+func manifestRouteDomains(manifest *config.Manifest) map[string]bool {
+	domains := map[string]bool{}
+	for _, service := range manifest.Services {
+		if service.HTTP == nil {
+			continue
+		}
+		for _, domain := range service.HTTP.Domains {
+			domains[domain] = true
+		}
+		for from := range service.HTTP.Redirects {
+			domains[from] = true
+		}
+	}
+	return domains
+}
+
+// domainsOverlap reports whether two route hosts can answer the same name:
+// equal hosts, or a wildcard and a name one label below it.
+func domainsOverlap(a, b string) bool {
+	if a == b {
+		return true
+	}
+	covers := func(wildcard, name string) bool {
+		base, ok := strings.CutPrefix(wildcard, "*.")
+		if !ok || config.IsWildcardDomain(name) {
+			return false
+		}
+		_, rest, found := strings.Cut(name, ".")
+		return found && rest == base
+	}
+	return covers(a, b) || covers(b, a)
+}
