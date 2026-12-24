@@ -447,6 +447,13 @@ func (s *service) ApplyApplication(ctx context.Context, request *connect.Request
 	if allowedApplication != "" && manifest.Name != allowedApplication {
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Errorf("deployer credentials are limited to application %s", allowedApplication))
 	}
+	// A pull request controls its own workflow, so the CLI's preview step
+	// proves nothing: hold deployers of a preview to what it allows here.
+	if _, number, preview := model.PreviewBase(manifest.Name); preview && allowedApplication != "" {
+		if err := config.CheckPreview(manifest, number); err != nil {
+			return nil, connect.NewError(connect.CodePermissionDenied, err)
+		}
+	}
 	if err := requireServicePrivileges(ctx, manifest); err != nil {
 		return nil, err
 	}
