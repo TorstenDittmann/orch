@@ -93,7 +93,8 @@ from the `Host` header.
 - Let's Encrypt allows 50 new certificates per registered domain per week, so
   a wildcard suits tens of subdomains a week, not thousands. To keep anyone
   from spending that quota on random subdomains, each ingress node gives at
-  most 20 new names below a wildcard a certificate per 24 hours. Names that
+  most 20 new names a certificate per registered domain (such as
+  `example.com`, across all its wildcards) per 7 days. Names that
   already have one always keep it. List a name as an exact domain as well if
   it must get its certificate up front.
 - A wildcard can't be a redirect source or target.
