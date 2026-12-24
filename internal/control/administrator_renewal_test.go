@@ -14,7 +14,7 @@ import (
 
 func TestRenewAdministratorCertificateOnlyForContextCertificates(t *testing.T) {
 	state, cluster := reconcilerStore(t)
-	now := reconcilerTestTime.Add(300 * 24 * time.Hour)
+	now := reconcilerTestTime.Add(330 * 24 * time.Hour)
 	bundle, err := security.Generate(security.GenerateOptions{ClusterID: cluster.ID, ClusterName: cluster.Name,
 		Server: "https://controller.example", Now: reconcilerTestTime, Random: rand.Reader})
 	if err != nil {
@@ -37,6 +37,12 @@ func TestRenewAdministratorCertificateOnlyForContextCertificates(t *testing.T) {
 	if err := security.VerifyIdentity(bundle.CACertificatePEM, security.KeyPair{CertificatePEM: response.Msg.GetCertificatePem(), PrivateKeyPEM: response.Msg.GetPrivateKeyPem()},
 		cluster.ID, security.RoleAdministrator, cluster.Endpoint, now); err != nil {
 		t.Fatalf("renewed identity: %v", err)
+	}
+
+	// A certificate far from expiry may not mint new ones.
+	fresh := &x509.Certificate{NotBefore: now.Add(-24 * time.Hour), NotAfter: now.AddDate(1, 0, 0)}
+	if _, err := call(authenticatedPrincipal{certificate: fresh}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("renewal far from expiry = %v", err)
 	}
 
 	tokenCertificate := &x509.Certificate{NotBefore: now.Add(-time.Minute), NotAfter: now.Add(15 * time.Minute)}
