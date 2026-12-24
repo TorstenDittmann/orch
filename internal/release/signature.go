@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/sha512"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -28,19 +27,9 @@ const (
 // SignatureAsset is the release asset holding the signature over SHA256SUMS.
 const SignatureAsset = "SHA256SUMS.sig"
 
-// ErrUnsigned means no signing key is configured in this build, so there is
-// nothing to check a signature against.
-var ErrUnsigned = errors.New("this build has no release signing key")
-
 // Keys returns the release signing keys embedded in this build.
 func Keys() ([]ssh.PublicKey, error) {
 	return ParseAllowedSigners(releasekeys.AllowedSigners)
-}
-
-// Configured reports whether this build carries a release signing key.
-func Configured() bool {
-	keys, err := Keys()
-	return err == nil && len(keys) > 0
 }
 
 // ParseAllowedSigners reads the keys for Identity from an ssh-keygen
@@ -100,19 +89,6 @@ func namespaceAllowed(options string) bool {
 		}
 	}
 	return false
-}
-
-// VerifySums checks an armored SSH signature over message against this
-// build's release keys. It returns ErrUnsigned when the build has none.
-func VerifySums(message, armored []byte) error {
-	keys, err := Keys()
-	if err != nil {
-		return err
-	}
-	if len(keys) == 0 {
-		return ErrUnsigned
-	}
-	return Verify(keys, message, armored)
 }
 
 type sshSignatureBlob struct {
@@ -184,11 +160,6 @@ func Verify(keys []ssh.PublicKey, message, armored []byte) error {
 		return errors.New("release signature does not match SHA256SUMS")
 	}
 	return nil
-}
-
-// fingerprint is used in error messages and tests.
-func fingerprint(key ssh.PublicKey) string {
-	return "SHA256:" + base64.RawStdEncoding.EncodeToString(func() []byte { s := sha256.Sum256(key.Marshal()); return s[:] }())
 }
 
 // Sign makes an armored SSH signature over message in the format

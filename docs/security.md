@@ -105,8 +105,12 @@ renewal against the restored data directory before starting the controller.
 Every release signs its `SHA256SUMS` with an SSH key whose public half is in
 [`packaging/release/allowed_signers`](https://github.com/TorstenDittmann/orch/blob/main/packaging/release/allowed_signers),
 and carries a GitHub build provenance attestation for each binary. `install.sh`
-and `install.ps1` check the signature with `ssh-keygen` before installing, and
-a controller that downloads the release binary for workers on another
+and `install.ps1` carry a copy of that key and check the signature with
+`ssh-keygen` before installing; a pinned copy of either script, such as the
+GitHub Action's, therefore pins the key as well. They refuse a release without
+a signature unless `ORCH_SKIP_SIGNATURE=1` (for releases from before
+signatures), and only warn when `ssh-keygen` isn't installed. A
+controller that downloads the release binary for workers on another
 architecture refuses one whose signature does not match the key built into it.
 Workers receive their binary from the controller over their authenticated agent
 connection.

@@ -5,6 +5,8 @@
 # $env:ORCH_VERSION picks a release tag such as v0.2.0 (default: the latest
 # release). $env:ORCH_INSTALL_DIR picks the directory (default:
 # %LOCALAPPDATA%\Programs\orch), which is added to the user PATH.
+# $env:ORCH_SKIP_SIGNATURE = '1' installs a release that predates release
+# signatures.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -33,27 +35,29 @@ try {
     $binary = Join-Path $tmp 'orch.exe'
     $sums = Join-Path $tmp 'SHA256SUMS'
     Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
-    # Releases are signed with an SSH key whose public half lives in the
-    # repository; the checksums alone come from the same place as the binary.
+    # Releases are signed with an SSH key. Its public half is written into
+    # this script (and kept equal to packaging/release/allowed_signers by a
+    # test); the checksums alone come from the same place as the binary.
+    $releaseSigners = 'orch-release namespaces="orch-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPGudEXfUCi4f0a0SwFVJeEUfcXhxb97z8VuY4VHgA12 orch-release 2026-11-10'
     $signers = Join-Path $tmp 'allowed_signers'
-    Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/$repo/main/packaging/release/allowed_signers" -OutFile $signers
-    if (Select-String -Path $signers -Pattern '^orch-release' -Quiet) {
-        $signature = Join-Path $tmp 'SHA256SUMS.sig'
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.sig" -OutFile $signature
-        } catch {
-            if ($env:ORCH_SKIP_SIGNATURE -ne '1') { throw "orch install: $version has no release signature; set ORCH_SKIP_SIGNATURE=1 to install a release from before signatures" }
-            $signature = $null
-            Write-Host "Warning: $version has no release signature; checked its checksum only."
-        }
-        $sshKeygen = Get-Command ssh-keygen -ErrorAction SilentlyContinue
-        if ($signature -and $sshKeygen) {
-            # Feed the exact bytes on stdin; a PowerShell pipe would re-encode them.
-            $check = Start-Process -FilePath $sshKeygen.Source -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'orch-release', '-n', 'orch-release', '-s', "`"$signature`"") -RedirectStandardInput $sums -RedirectStandardOutput (Join-Path $tmp 'verify.out') -NoNewWindow -Wait -PassThru
-            if ($check.ExitCode -ne 0) { throw "orch install: release signature check failed for $version; refusing to install" }
-        } elseif ($signature) {
-            Write-Host "Warning: ssh-keygen is not installed, so the release signature was not checked."
-        }
+    [IO.File]::WriteAllText($signers, $releaseSigners + "`n")
+    $signature = Join-Path $tmp 'SHA256SUMS.sig'
+    $skip = $null
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.sig" -OutFile $signature
+    } catch {
+        $skip = "$version has no release signature (SHA256SUMS.sig), as releases before signatures do"
+    }
+    $sshKeygen = Get-Command ssh-keygen -ErrorAction SilentlyContinue
+    if ($skip) {
+        if ($env:ORCH_SKIP_SIGNATURE -ne '1') { throw "orch install: $skip; set ORCH_SKIP_SIGNATURE=1 to install a release from before signatures" }
+        Write-Host "Warning: $skip; checked the checksum only."
+    } elseif (-not $sshKeygen) {
+        Write-Host "Warning: ssh-keygen is not installed, so the release signature was not checked; install OpenSSH to check it."
+    } else {
+        # Feed the exact bytes on stdin; a PowerShell pipe would re-encode them.
+        $check = Start-Process -FilePath $sshKeygen.Source -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'orch-release', '-n', 'orch-release', '-s', "`"$signature`"") -RedirectStandardInput $sums -RedirectStandardOutput (Join-Path $tmp 'verify.out') -NoNewWindow -Wait -PassThru
+        if ($check.ExitCode -ne 0) { throw "orch install: release signature check failed for $version; refusing to install" }
     }
     $checksums = @{}
     foreach ($line in Get-Content $sums) {

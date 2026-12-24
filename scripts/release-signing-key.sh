@@ -26,5 +26,7 @@ else
 	echo "Add the contents of ./orch-release-signing-key as the repository secret"
 	echo "ORCH_RELEASE_SIGNING_KEY (Settings > Secrets and variables > Actions)."
 fi
-echo "Commit packaging/release/allowed_signers, keep ./orch-release-signing-key"
+echo "Copy the orch-release lines of packaging/release/allowed_signers into"
+echo "release_signers in install.sh and \$releaseSigners in install.ps1 (a test checks),"
+echo "commit all three, keep ./orch-release-signing-key"
 echo "somewhere safe, then delete it from this folder."
