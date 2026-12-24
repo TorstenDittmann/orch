@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/TorstenDittmann/orch/internal/config"
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -22,14 +23,15 @@ const (
 	// onDemandNamesFile remembers every name the agent allowed, so a
 	// certificate Caddy already holds is never refused later.
 	onDemandNamesFile = "on-demand-names.json"
-	// OnDemandNewNamesPerDay is how many names below one wildcard may get
-	// their first certificate within 24 hours. Let's Encrypt allows 50 new
-	// certificates per registered domain a week, so without a limit anyone
-	// could spend that on random subdomains and block every certificate
-	// under the domain, renewals included.
-	OnDemandNewNamesPerDay = 20
-	onDemandWindow         = 24 * time.Hour
-	maxOnDemandNamesBytes  = 4 << 20
+	// OnDemandNewNamesPerWeek is how many names below the wildcards of one
+	// registered domain, such as example.com, may get their first
+	// certificate within 7 days. Let's Encrypt allows 50 new certificates
+	// per registered domain a week, so without a limit anyone could spend
+	// that on random subdomains and block every certificate under the
+	// domain; this leaves the rest for exact domains.
+	OnDemandNewNamesPerWeek = 20
+	onDemandWindow          = 7 * 24 * time.Hour
+	maxOnDemandNamesBytes   = 4 << 20
 )
 
 func onDemandSocket(adminSocket string) string {
@@ -43,7 +45,7 @@ type onDemandName struct {
 
 // onDemandPolicy decides which names may get an on-demand certificate: one
 // label below a wildcard currently routed with HTTPS, and at most
-// OnDemandNewNamesPerDay new ones per wildcard a day. Names allowed before
+// OnDemandNewNamesPerWeek new ones per registered domain a week. Names allowed before
 // stay allowed, so renewals never compete with new names.
 type onDemandPolicy struct {
 	mu        sync.Mutex
@@ -98,18 +100,19 @@ func (p *onDemandPolicy) allow(name string) bool {
 		return true
 	}
 	now := p.now().UTC()
+	registered := registeredDomain(name)
 	recent := 0
-	for _, known := range p.names {
-		if known.Wildcard == wildcard && now.Sub(known.AllowedAt) < onDemandWindow {
+	for known, entry := range p.names {
+		if now.Sub(entry.AllowedAt) < onDemandWindow && registeredDomain(known) == registered {
 			recent++
 		}
 	}
-	if recent >= OnDemandNewNamesPerDay {
-		// Log once an hour per wildcard, so a flood does not flood the log.
-		if last, ok := p.refused[wildcard]; !ok || now.Sub(last) >= time.Hour {
-			p.refused[wildcard] = now
-			log.Printf("ingress: refused a certificate for %s: %d new names below %s in the last 24 hours; list names you need as exact domains",
-				name, recent, wildcard)
+	if recent >= OnDemandNewNamesPerWeek {
+		// Log once an hour per domain, so a flood does not flood the log.
+		if last, ok := p.refused[registered]; !ok || now.Sub(last) >= time.Hour {
+			p.refused[registered] = now
+			log.Printf("ingress: refused a certificate for %s: %d new names below %s in the last 7 days; list names you need as exact domains",
+				name, recent, registered)
 		}
 		return false
 	}
@@ -123,6 +126,16 @@ func (p *onDemandPolicy) allow(name string) bool {
 		log.Printf("ingress: remember on-demand certificate name: %v", err)
 	}
 	return true
+}
+
+// registeredDomain returns the domain Let's Encrypt counts certificates
+// against, such as example.com for shop.example.com, or name itself when the
+// public suffix list does not know it.
+func registeredDomain(name string) string {
+	if registered, err := publicsuffix.EffectiveTLDPlusOne(name); err == nil {
+		return registered
+	}
+	return name
 }
 
 // ServeHTTP answers Caddy's permission request, GET ?domain=NAME, with 200
