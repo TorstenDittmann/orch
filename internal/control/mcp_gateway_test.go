@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
@@ -327,5 +328,46 @@ func TestMCPDomainNeedsAServingGateway(t *testing.T) {
 	}
 	if _, err := admin.SetMCPDomain(context.Background(), ""); err != nil {
 		t.Fatalf("turning off without a gateway = %v", err)
+	}
+}
+
+func TestMCPAuthorizeQueueDropsTheOldestUnapprovedRequest(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	gateway := newMCPGateway(nil, func() time.Time { return now }, nil, nil)
+	encoded, _ := json.Marshal(mcpClient{Name: "Assistant", RedirectURIs: []string{"https://assistant.example/callback"}})
+	clientID := base64.RawURLEncoding.EncodeToString(encoded)
+	authorize := func() int {
+		query := url.Values{"client_id": {clientID}, "redirect_uri": {"https://assistant.example/callback"}, "response_type": {"code"},
+			"code_challenge_method": {"S256"}, "code_challenge": {strings.Repeat("a", 43)}}
+		recorder := httptest.NewRecorder()
+		gateway.authorize(recorder, httptest.NewRequest(http.MethodGet, "/authorize?"+query.Encode(), nil), "https://mcp.example.com")
+		now = now.Add(time.Second)
+		return recorder.Code
+	}
+	if authorize() != http.StatusOK {
+		t.Fatal("first authorization refused")
+	}
+	var first *mcpPending
+	for _, pending := range gateway.pending {
+		first = pending
+	}
+	first.grantID = "approved"
+	for range mcpMaxPending + 10 {
+		if code := authorize(); code != http.StatusOK {
+			t.Fatalf("authorize with a full queue = %d, want the oldest request dropped", code)
+		}
+	}
+	if len(gateway.pending) != mcpMaxPending || len(gateway.byPoll) != mcpMaxPending {
+		t.Fatalf("pending = %d, by poll = %d, want %d", len(gateway.pending), len(gateway.byPoll), mcpMaxPending)
+	}
+	if gateway.pending[first.code] != first {
+		t.Fatal("an approved request waiting for its code was dropped")
+	}
+	// With every slot approved, a new request is refused.
+	for _, pending := range gateway.pending {
+		pending.grantID = "approved"
+	}
+	if code := authorize(); code != http.StatusTooManyRequests {
+		t.Fatalf("authorize with only approved requests = %d, want 429", code)
 	}
 }
