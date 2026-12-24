@@ -347,6 +347,23 @@ func (g *mcpGateway) sweep(now time.Time) {
 	}
 }
 
+// dropOldestPending forgets the oldest pending authorization that was not
+// approved yet, reporting whether there was one. Call with g.mu held.
+func (g *mcpGateway) dropOldestPending() bool {
+	var oldest *mcpPending
+	for _, pending := range g.pending {
+		if pending.grantID == "" && (oldest == nil || pending.expires.Before(oldest.expires)) {
+			oldest = pending
+		}
+	}
+	if oldest == nil {
+		return false
+	}
+	delete(g.pending, oldest.code)
+	delete(g.byPoll, oldest.poll)
+	return true
+}
+
 func (g *mcpGateway) authorize(response http.ResponseWriter, request *http.Request, base string) {
 	if request.Method != http.MethodGet {
 		http.Error(response, "method not allowed", http.StatusMethodNotAllowed)
@@ -378,7 +395,11 @@ func (g *mcpGateway) authorize(response http.ResponseWriter, request *http.Reque
 	now := g.now()
 	g.mu.Lock()
 	g.sweep(now)
-	if len(g.pending) >= mcpMaxPending {
+	// Anyone can open /authorize, so a full queue drops its oldest request
+	// that no administrator approved yet instead of refusing new ones:
+	// otherwise a few requests every ten minutes would keep everyone out,
+	// while a person connecting for real approves within minutes.
+	if len(g.pending) >= mcpMaxPending && !g.dropOldestPending() {
 		g.mu.Unlock()
 		g.page(response, http.StatusTooManyRequests, authorizePage{Error: "Too many connections are waiting for approval. Try again in a few minutes."})
 		return
