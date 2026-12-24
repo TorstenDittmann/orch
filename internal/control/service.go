@@ -466,6 +466,11 @@ func (s *service) ApplyApplication(ctx context.Context, request *connect.Request
 	if err := s.requireNotMCPDomain(ctx, manifest); err != nil {
 		return nil, err
 	}
+	if base, _, preview := model.PreviewBase(manifest.Name); preview && allowedApplication != "" {
+		if err := s.requirePreviewRoom(ctx, manifest.Name, base); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.requireUnsharedDomains(ctx, manifest); err != nil {
 		return nil, err
 	}

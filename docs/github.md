@@ -230,6 +230,11 @@ printf '%s' "$STRIPE_TEST_KEY" | orch secret set hello-preview stripe-api-key --
 Removing a preview stops its workloads. Its volumes stay on their node like
 those of any removed application.
 
+If the workflow never removes a preview, for example because the run for the
+closed pull request failed, the controller removes it once it has gone 14
+days without a deploy. An application can have at most 10 previews at a time;
+the 11th pull request's deploy fails until an older preview is removed.
+
 ## What history shows
 
 Deployments started from GitHub Actions record the repository, commit, branch,

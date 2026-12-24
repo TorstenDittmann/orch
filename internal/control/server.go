@@ -75,6 +75,7 @@ type Server struct {
 	imagesDone      chan struct{}
 	uploadsDone     chan struct{}
 	autoscaleDone   chan struct{}
+	previewsDone    chan struct{}
 	notifyDone      chan struct{}
 	identityDone    chan struct{}
 	alertsDone      chan struct{}
@@ -281,7 +282,7 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		listener: listener, http: httpServer, state: state, sessions: sessions, lock: lock,
 		serveDone: make(chan struct{}), shutdownDone: make(chan struct{}),
 		reconcileCancel: reconcileCancel, reconcileDone: make(chan struct{}), backupDone: make(chan struct{}),
-		upgradesDone: make(chan struct{}), imagesDone: make(chan struct{}), uploadsDone: make(chan struct{}), autoscaleDone: make(chan struct{}),
+		upgradesDone: make(chan struct{}), imagesDone: make(chan struct{}), uploadsDone: make(chan struct{}), previewsDone: make(chan struct{}), autoscaleDone: make(chan struct{}),
 		notifyDone: make(chan struct{}), identityDone: make(chan struct{}), alertsDone: make(chan struct{}), offsiteDone: make(chan struct{}),
 	}
 	go func() {
@@ -307,6 +308,10 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	go func() {
 		defer close(server.uploadsDone)
 		implementation.runUploadCollection(reconcileContext)
+	}()
+	go func() {
+		defer close(server.previewsDone)
+		implementation.runPreviewReaper(reconcileContext)
 	}()
 	go func() {
 		defer close(server.autoscaleDone)
@@ -424,6 +429,7 @@ func (server *Server) Shutdown(ctx context.Context) error {
 		<-server.imagesDone
 		<-server.uploadsDone
 		<-server.autoscaleDone
+		<-server.previewsDone
 		<-server.notifyDone
 		<-server.identityDone
 		<-server.alertsDone
