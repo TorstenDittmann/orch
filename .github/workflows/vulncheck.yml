@@ -1,0 +1,28 @@
+name: Weekly vulnerability check
+
+# go.yml checks for known vulnerabilities on every push; this catches
+# advisories published while nothing is pushed.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    name: Check for known vulnerabilities
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - name: Download dependencies
+        run: mise exec -- go mod download
+      - name: Check for known vulnerabilities
+        run: mise exec -- go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
