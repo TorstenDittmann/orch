@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func TestOnDemandPolicyLimitsNewNamesPerWildcard(t *testing.T) {
+func TestOnDemandPolicyLimitsNewNamesPerRegisteredDomain(t *testing.T) {
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	stateDir := t.TempDir()
 	policy := newOnDemandPolicy(stateDir, func() time.Time { return now })
@@ -25,24 +25,38 @@ func TestOnDemandPolicyLimitsNewNamesPerWildcard(t *testing.T) {
 			t.Fatalf("allow(%q) = true, want false", name)
 		}
 	}
-	for index := range OnDemandNewNamesPerDay {
+	for index := range OnDemandNewNamesPerWeek {
 		if !policy.allow(fmt.Sprintf("tenant%d.example.com", index)) {
 			t.Fatalf("new name %d was refused below the limit", index)
 		}
 	}
 	if policy.allow("one-too-many.example.com") {
-		t.Fatal("a new name over the daily limit was allowed")
+		t.Fatal("a new name over the weekly limit was allowed")
 	}
 	if !policy.allow("TENANT3.example.com.") {
 		t.Fatal("a name allowed before was refused once the limit was reached")
 	}
 
-	// The names survive a restart, and the limit frees up a day later.
-	now = now.Add(onDemandWindow)
+	// Another wildcard under the same registered domain shares the budget,
+	// since Let's Encrypt counts per registered domain.
+	policy.setWildcards([]Route{{Domain: "*.example.com", HTTPS: true}, {Domain: "*.shop.example.com", HTTPS: true}, {Domain: "*.example.org", HTTPS: true}})
+	if policy.allow("a.shop.example.com") {
+		t.Fatal("a second wildcard of the same registered domain got its own budget")
+	}
+	if !policy.allow("a.example.org") {
+		t.Fatal("another registered domain was refused")
+	}
+
+	// The names survive a restart, and the limit frees up a week later.
+	now = now.Add(onDemandWindow - time.Hour)
 	restarted := newOnDemandPolicy(stateDir, func() time.Time { return now })
 	restarted.setWildcards([]Route{{Domain: "*.example.com", HTTPS: true}})
-	if !restarted.allow("tenant0.example.com") || !restarted.allow("one-too-many.example.com") {
-		t.Fatal("restart forgot allowed names or kept counting yesterday's")
+	if !restarted.allow("tenant0.example.com") || restarted.allow("one-too-many.example.com") {
+		t.Fatal("restart forgot allowed names or forgot the week's count")
+	}
+	now = now.Add(time.Hour)
+	if !restarted.allow("one-too-many.example.com") {
+		t.Fatal("the budget did not free up after a week")
 	}
 	if info, err := os.Stat(filepath.Join(stateDir, onDemandNamesFile)); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("names file = %v, %v; want a private file", info, err)
