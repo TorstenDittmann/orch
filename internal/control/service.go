@@ -170,10 +170,16 @@ func (s *service) GetApplication(ctx context.Context, request *connect.Request[o
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("application %q was not found", name))
 	}
 	if err != nil {
+		if err := requestEnded(ctx); err != nil {
+			return nil, err
+		}
 		return nil, connect.NewError(connect.CodeInternal, errors.New("read application state"))
 	}
 	message := applicationMessage(application)
 	if err := s.decorateApplicationScaling(ctx, application, message); err != nil {
+		if err := requestEnded(ctx); err != nil {
+			return nil, err
+		}
 		return nil, connect.NewError(connect.CodeInternal, errors.New("read service scales"))
 	}
 	return connect.NewResponse(&orchv1alpha1.GetApplicationResponse{Application: message}), nil
@@ -1400,6 +1406,18 @@ func operationConnectError(err error) error {
 		return connect.NewError(connect.CodeResourceExhausted, err)
 	}
 	return connect.NewError(connect.CodeInternal, errors.New("start agent operation"))
+}
+
+// requestEnded reports a request whose deadline passed or that the caller
+// canceled, so a read cut short by it is not mistaken for a server fault.
+func requestEnded(ctx context.Context) error {
+	switch err := ctx.Err(); {
+	case errors.Is(err, context.DeadlineExceeded):
+		return connect.NewError(connect.CodeDeadlineExceeded, err)
+	case err != nil:
+		return connect.NewError(connect.CodeCanceled, err)
+	}
+	return nil
 }
 
 func agentOperationError(operation *orchv1alpha1.OperationError) error {
