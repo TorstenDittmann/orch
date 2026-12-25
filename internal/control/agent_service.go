@@ -278,7 +278,14 @@ func (s *agentService) handleAgentMessage(ctx context.Context, session *agentSes
 			if errors.Is(err, store.ErrStaleAgentReport) {
 				return connect.NewError(connect.CodeFailedPrecondition, err)
 			}
-			return connect.NewError(connect.CodeInvalidArgument, err)
+			// A well-formed report that does not fit the acknowledged
+			// assignment is dropped, not fatal. Ending the session marks a
+			// healthy node disconnected until it reconnects, which fails
+			// placements in between, and the agent sends a fresh report on
+			// its next reconcile anyway.
+			slog.Warn("agent report dropped", "node", session.nodeID,
+				"assignment_generation", report.AssignmentGeneration, "error", err)
+			return nil
 		}
 		if recorded && s.reconciler != nil {
 			if err := s.reconciler.Reconcile(ctx); err != nil {

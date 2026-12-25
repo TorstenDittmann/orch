@@ -269,6 +269,89 @@ func TestAgentStreamSurvivesReconcileFailure(t *testing.T) {
 	}
 }
 
+func TestAgentStreamSurvivesAReportThatDoesNotFitTheAssignment(t *testing.T) {
+	root := t.TempDir()
+	controllerDir := filepath.Join(root, "controller")
+	contextPath := filepath.Join(root, "operator", "context.json")
+	address := reserveLoopbackAddress(t)
+	endpoint := "https://" + address
+	if _, err := clusterctl.Bootstrap(context.Background(), clusterctl.BootstrapOptions{Name: "test", Server: endpoint,
+		DataDir: controllerDir, ContextPath: contextPath, Now: time.Now, Random: rand.Reader}); err != nil {
+		t.Fatal(err)
+	}
+	server, err := Start(context.Background(), Options{DataDir: controllerDir, Listen: address})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
+	agentDir := filepath.Join(root, "agent")
+	if _, err := agentctl.Enroll(context.Background(), agentctl.EnrollOptions{Name: "node-1", ContextPath: contextPath, DataDir: agentDir, Now: time.Now, Random: rand.Reader}); err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := agentctl.Load(agentDir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpClient := tlsHTTPClient(credentials.RootCAs, credentials.Certificate)
+	defer httpClient.CloseIdleConnections()
+	client := orchv1alpha1connect.NewAgentServiceClient(httpClient, endpoint)
+	streamContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stream := client.Connect(streamContext)
+	defer func() {
+		_ = stream.CloseRequest()
+		_ = stream.CloseResponse()
+	}()
+	if err := stream.Send(&orchv1alpha1.ConnectRequest{Message: &orchv1alpha1.ConnectRequest_Hello{Hello: validAgentHello(credentials.Config.NodeID)}}); err != nil {
+		t.Fatal(err)
+	}
+	response, err := stream.Receive()
+	if err != nil || response.GetAssignment() == nil {
+		t.Fatalf("assignment after hello = %#v, %v", response, err)
+	}
+	assignment := response.GetAssignment()
+	now := timestamppb.Now()
+	messages := []*orchv1alpha1.ConnectRequest{
+		{Message: &orchv1alpha1.ConnectRequest_AssignmentAck{AssignmentAck: &orchv1alpha1.AssignmentAck{
+			BootId: "boot-one", Generation: assignment.GetGeneration(), Digest: assignment.GetDigest()}}},
+		// The node's assignment has no allocations, so this observation can
+		// never be recorded against it.
+		{Message: &orchv1alpha1.ConnectRequest_AllocationReport{AllocationReport: &orchv1alpha1.AllocationReport{
+			BootId: "boot-one", Sequence: 1, AssignmentGeneration: assignment.GetGeneration(), AssignmentDigest: assignment.GetDigest(),
+			Allocations: []*orchv1alpha1.AllocationStatus{{
+				Id: "alloc_unknown", Application: "web", Service: "web", Replica: 1, ApplicationGeneration: 1,
+				SpecDigest: "sha256:unknown", Phase: orchv1alpha1.AllocationPhase_ALLOCATION_PHASE_RUNNING,
+				HealthStatus: orchv1alpha1.HealthStatus_HEALTH_STATUS_NOT_CONFIGURED, UpdatedAt: now, DeclaredPort: 8080,
+			}}}}},
+		{Message: &orchv1alpha1.ConnectRequest_Heartbeat{Heartbeat: &orchv1alpha1.AgentHeartbeat{
+			BootId: "boot-one", AcknowledgedAssignmentGeneration: assignment.GetGeneration()}}},
+	}
+	for _, message := range messages {
+		if err := stream.Send(message); err != nil {
+			t.Fatalf("send %T: %v", message.GetMessage(), err)
+		}
+	}
+	received := make(chan error, 1)
+	go func() {
+		_, err := stream.Receive()
+		received <- err
+	}()
+	select {
+	case err := <-received:
+		t.Fatalf("agent stream ended after a report that does not fit the assignment: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	admin, err := controlclient.New(contextPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.CloseIdleConnections()
+	nodes, err := admin.ListNodes(context.Background())
+	if err != nil || len(nodes) != 1 || nodes[0].GetConnectionStatus() != orchv1alpha1.NodeConnectionStatus_NODE_CONNECTION_STATUS_CONNECTED {
+		t.Fatalf("nodes after a dropped report = %#v, %v", nodes, err)
+	}
+}
+
 func TestValidateHelloRejectsProtocolAndShapeErrors(t *testing.T) {
 	t.Parallel()
 	valid := validAgentHello("node-one")
