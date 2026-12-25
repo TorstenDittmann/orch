@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect"
 	orchv1alpha1 "github.com/TorstenDittmann/orch/gen/orch/v1alpha1"
 	controlclient "github.com/TorstenDittmann/orch/internal/client"
 	"github.com/TorstenDittmann/orch/internal/config"
@@ -252,7 +253,8 @@ func waitForDeployment(ctx context.Context, reader controlclient.ApplicationRead
 		failure = err.Error()
 		// The controller may answer a request cut off by our deadline with
 		// its own error, so the local deadline decides whether we timed out.
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) ||
+			connect.CodeOf(err) == connect.CodeDeadlineExceeded {
 			status = "TIMED_OUT"
 		} else if errors.Is(err, context.Canceled) {
 			status = "CANCELED"
