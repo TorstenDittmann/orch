@@ -749,7 +749,7 @@ func validateObservationAgainstDesired(observation model.AllocationStatus, desir
 		declaredPort = desired.TCP.Port
 	}
 	if observation.DeclaredPort != declaredPort {
-		return fmt.Errorf("allocation %q declared port does not match the acknowledged assignment", observation.ID)
+		return fmt.Errorf("allocation %q declared port %d does not match port %d in the acknowledged assignment", observation.ID, observation.DeclaredPort, declaredPort)
 	}
 	hasDigest := observation.ActiveSpecDigest != ""
 	hasGeneration := observation.ActiveGeneration != 0
