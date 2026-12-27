@@ -107,9 +107,8 @@ func uploadLocalImages(ctx context.Context, remote imageUploader, engine localEn
 		digest := found.GetDigest()
 		if digest == "" {
 			fmt.Fprintf(progress, "Uploading local image %s (%s)\n", image, formatImageSize(local.Size))
-			archive := engine.save(ctx, image)
-			uploaded, err := remote.UploadImage(ctx, image, local.ID, archive)
-			_ = archive.Close()
+			open := func() (io.ReadCloser, error) { return engine.save(ctx, image), nil }
+			uploaded, err := uploadArchive(ctx, remote, image, local.ID, local.Size, open, progress)
 			if err != nil {
 				return fmt.Errorf("upload local image %s: %w", image, err)
 			}

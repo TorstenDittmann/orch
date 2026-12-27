@@ -235,3 +235,30 @@ func TestStoreStopsUploadsThatFillTheDiskMidway(t *testing.T) {
 		t.Fatal("a stopped upload was recorded")
 	}
 }
+
+func TestImportStopsWaitingForAnotherUploadWhenCancelled(t *testing.T) {
+	store, err := images.OpenStore(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first upload holds the store and sends nothing more.
+	stuck, unstick := io.Pipe()
+	firstDone := make(chan error, 1)
+	go func() {
+		_, _, err := store.Import(context.Background(), "", "myapp:latest", localID, stuck)
+		firstDone <- err
+	}()
+	// Let the first upload take the store before the second one asks for it.
+	time.Sleep(50 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	archive, _ := imagetest.DockerArchive(t, "myapp:latest", "amd64", "hello")
+	if _, _, err := store.Import(ctx, "", "myapp:latest", localID, bytes.NewReader(archive)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Import() error = %v, want context.DeadlineExceeded while another upload holds the store", err)
+	}
+	unstick.CloseWithError(errors.New("client went away"))
+	<-firstDone
+	if _, _, err := store.Import(context.Background(), "", "myapp:latest", localID, bytes.NewReader(archive)); err != nil {
+		t.Fatalf("Import() after the stuck upload ended: %v", err)
+	}
+}

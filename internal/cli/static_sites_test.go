@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"connectrpc.com/connect"
 	orchv1alpha1 "github.com/TorstenDittmann/orch/gen/orch/v1alpha1"
+	"github.com/TorstenDittmann/orch/internal/client"
 	"github.com/TorstenDittmann/orch/internal/config"
 	"github.com/TorstenDittmann/orch/internal/staticsite"
 )
@@ -22,6 +24,8 @@ type siteUploader struct {
 	uploads       []string
 	architectures []string
 	unsupported   bool
+	// stalls is how many uploads fail as stalled before one succeeds.
+	stalls int
 }
 
 func (s *siteUploader) LookupImage(_ context.Context, image, localID string) (*orchv1alpha1.LookupImageResponse, error) {
@@ -38,6 +42,10 @@ func (s *siteUploader) UploadImage(_ context.Context, image, localID string, arc
 	data, err := io.ReadAll(archive)
 	if err != nil {
 		return nil, err
+	}
+	if s.stalls > 0 {
+		s.stalls--
+		return nil, fmt.Errorf("%w: no progress for 2m0s", client.ErrUploadStalled)
 	}
 	if string(data) != "site "+localID {
 		return nil, errors.New("unexpected archive")
@@ -159,5 +167,39 @@ func TestUploadStaticSitesChecksACustomHealthPath(t *testing.T) {
 	err := uploadStaticSites(context.Background(), remote, site("/healthz"), io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "healthPath /healthz is not a file") {
 		t.Fatalf("uploadStaticSites() error = %v", err)
+	}
+}
+
+func TestUploadStaticSitesRetriesAStalledUploadOnce(t *testing.T) {
+	var built []string
+	fakeStaticBuild(t, &built)
+	manifest := staticManifest()
+	delete(manifest.Services, "blog")
+	remote := &siteUploader{stored: map[string]string{}, architectures: []string{"amd64"}, stalls: 1}
+	var progress bytes.Buffer
+	if err := uploadStaticSites(context.Background(), remote, manifest, &progress); err != nil {
+		t.Fatalf("uploadStaticSites() = %v, want the second try to succeed", err)
+	}
+	if !strings.Contains(progress.String(), "Upload stalled") || len(remote.uploads) != 1 {
+		t.Errorf("progress = %q, uploads = %v", progress.String(), remote.uploads)
+	}
+
+	remote = &siteUploader{stored: map[string]string{}, architectures: []string{"amd64"}, stalls: 2}
+	manifest = staticManifest()
+	delete(manifest.Services, "blog")
+	if err := uploadStaticSites(context.Background(), remote, manifest, io.Discard); !errors.Is(err, client.ErrUploadStalled) {
+		t.Fatalf("uploadStaticSites() = %v, want ErrUploadStalled after two stalls", err)
+	}
+}
+
+func TestProgressReaderReportsTenths(t *testing.T) {
+	var progress bytes.Buffer
+	reader := &progressReader{reader: bytes.NewReader(make([]byte, 100<<20)), size: 100 << 20, progress: &progress}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(progress.String(), "\n"), "\n")
+	if len(lines) != 9 || lines[0] != "  uploaded 10 MB of 100 MB" {
+		t.Errorf("progress = %q, want nine lines from 10 MB", progress.String())
 	}
 }
