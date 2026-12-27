@@ -54,8 +54,10 @@ type Store struct {
 	root    string
 	content content.Store
 	now     func() time.Time
-	// imports serializes imports with garbage collection.
-	imports sync.Mutex
+	// imports holds one token while an import or garbage collection runs, so
+	// they never overlap. It is a channel so an upload whose client went away
+	// stops waiting for it.
+	imports chan struct{}
 	// index guards uploads.json.
 	index sync.Mutex
 	// freeBytes reports the free space below root.
@@ -88,7 +90,7 @@ func OpenStore(root string, now func() time.Time) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open image store: %w", err)
 	}
-	return &Store{root: root, content: store, now: now, freeBytes: freeBytes}, nil
+	return &Store{root: root, content: store, now: now, freeBytes: freeBytes, imports: make(chan struct{}, 1)}, nil
 }
 
 // ValidLocalID reports whether id looks like an image ID a container engine
@@ -155,8 +157,12 @@ func (s *Store) Import(ctx context.Context, owner, image, localID string, archiv
 	if !ValidLocalID(localID) {
 		return "", nil, fmt.Errorf("%w: invalid local image ID", ErrArchive)
 	}
-	s.imports.Lock()
-	defer s.imports.Unlock()
+	select {
+	case s.imports <- struct{}{}:
+	case <-ctx.Done():
+		return "", nil, ctx.Err()
+	}
+	defer func() { <-s.imports }()
 	guarded := &spaceReader{reader: io.LimitReader(archiveReader, MaxUploadBytes), check: s.checkSpace}
 	if err := s.checkSpace(); err != nil {
 		return "", nil, err
@@ -365,10 +371,12 @@ func (s *Store) readSmall(ctx context.Context, value digest.Digest) ([]byte, err
 // upload needs.
 func (s *Store) Collect(ctx context.Context, keep map[string]bool) error {
 	// An upload in progress holds the lock; collect on a later round.
-	if !s.imports.TryLock() {
+	select {
+	case s.imports <- struct{}{}:
+	default:
 		return nil
 	}
-	defer s.imports.Unlock()
+	defer func() { <-s.imports }()
 	cutoff := s.now().Add(-uploadGrace)
 	s.index.Lock()
 	uploads, err := s.readIndex()

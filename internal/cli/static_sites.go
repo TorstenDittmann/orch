@@ -69,12 +69,8 @@ func uploadStaticSites(ctx context.Context, remote imageUploader, manifest *conf
 		digest := found.GetDigest()
 		if digest == "" {
 			fmt.Fprintf(progress, "Uploading static site %s (%s)\n", name, formatImageSize(built.Size))
-			archive, err := os.Open(built.Path)
-			if err != nil {
-				return err
-			}
-			uploaded, err := remote.UploadImage(ctx, image, built.ID, archive)
-			archive.Close()
+			open := func() (io.ReadCloser, error) { return os.Open(built.Path) }
+			uploaded, err := uploadArchive(ctx, remote, image, built.ID, built.Size, open, progress)
 			if err != nil {
 				return fmt.Errorf("upload static site %s: %w", name, err)
 			}

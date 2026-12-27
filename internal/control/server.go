@@ -276,6 +276,13 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          log.New(io.Discard, "", 0),
+		// Go's default 1 MiB receive window caps one upload at a window per
+		// round trip: about 8 MB/s from a CI runner 120 ms away. These let an
+		// image upload use the link.
+		HTTP2: &http.HTTP2Config{
+			MaxReceiveBufferPerStream:     16 << 20,
+			MaxReceiveBufferPerConnection: 32 << 20,
+		},
 	}
 	reconcileContext, reconcileCancel := context.WithCancel(ctx)
 	server := &Server{

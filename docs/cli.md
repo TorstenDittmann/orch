@@ -443,6 +443,11 @@ of each application's last 10 deployments, so rollbacks to them keep working.
 Uploaded images are not part of controller backups; after restoring a
 controller, run `orch deploy` again to upload them.
 
+A large upload prints its progress every tenth. If the controller accepts no
+data for 2 minutes, for example because another upload holds it, `orch deploy`
+starts the upload once more and then fails with a clear error instead of
+waiting until a CI job's time limit.
+
 A service with `static` needs no image at all: `orch deploy` packs its folder
 into an image and uploads it the same way, so a container engine isn't needed.
 See [static sites](manifest.md#static-sites).
